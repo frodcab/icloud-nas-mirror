@@ -94,6 +94,25 @@ class PhotosSyncService(WatchdogMixin):
 
     # --- un run ---------------------------------------------------------------------------------
 
+    # Prueba de ocultar una foto (2026-12-13), comentada: se usó para validar ICloudPhotosRemote.set_hidden.
+    # def _hide_request(self) -> None:
+    #     """PRUEBA: DATA_DIR/ocultar.json = {"path": "AAAA/MM/foto.jpg", "hidden": true} oculta esa foto UNA vez.
+    #     El fichero se renombra antes de intentarlo, así nunca se repite; el resultado va al log."""
+    #     request = config.DATA_DIR / "ocultar.json"
+    #     if not request.is_file():
+    #         return
+    #     done = request.with_suffix(".hecho.json")
+    #     request.replace(done)
+    #     try:
+    #         data = json.loads(done.read_text(encoding="utf-8"))
+    #         known = self.engine.db.files().get(data["path"])
+    #         if known is None:
+    #             raise IOError(f"no conozco la foto {data['path']}")
+    #         self.engine.remote.set_hidden(known.asset_id, bool(data["hidden"]))
+    #         log.info("Photos: %s is now %s in iCloud", data["path"], "hidden" if data["hidden"] else "visible")
+    #     except Exception:
+    #         log.exception("Photos: the hide request failed")
+
     def run_once(self, dry_run: bool) -> RunResult:
         if self.auth.state != "ok":
             log.info("Photos paused: iCloud session in state %s", self.auth.state)

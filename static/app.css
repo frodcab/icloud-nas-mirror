@@ -169,7 +169,7 @@ pre {
   background: var(--bg); padding: .6rem; border-radius: 10px; max-height: 420px; overflow: auto;
   font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: .6rem 0 0;
 }
-.config { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; margin: .6rem 0; }
+.config { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: .3rem 1rem; margin: .6rem 0; }
 .config dt { color: var(--muted); }
 .config dd { margin: 0; overflow-wrap: anywhere; }
 footer { text-align: center; margin-top: 1rem; }
@@ -185,6 +185,9 @@ footer { text-align: center; margin-top: 1rem; }
   .card { padding: .9rem; }
   .actions button { flex: 1; }
   .runs .when { min-width: 0; width: 100%; }
+  .config { grid-template-columns: minmax(0, 1fr); gap: .1rem; }      /* en el móvil: nombre y, debajo, su valor */
+  .config dt { font-size: .85rem; }
+  .config dd { margin-bottom: .6rem; }
 }
 
 /* --- login y cuenta --- */

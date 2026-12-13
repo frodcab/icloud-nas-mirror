@@ -22,7 +22,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pyicloud.services.photos_cloudkit.mappers import record_field_value
+from pyicloud.services.photos.mappers import record_field_value
 
 log = logging.getLogger(__name__)
 

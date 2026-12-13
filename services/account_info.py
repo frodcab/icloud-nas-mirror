@@ -149,8 +149,6 @@ class AccountInfo:
                 manager = api.devices            # la primera vez carga la lista de Find My
                 if self._devices is not None:
                     manager.refresh(locate=False)  # sin pedir la ubicación a los dispositivos
-                # pyicloud deja un hilo refrescando Find My cada 5 min: aquí no hace falta
-                manager.stop_event.set()
                 objs = list(manager.devices.values())
             except AccountInfoError:
                 raise

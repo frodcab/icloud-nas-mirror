@@ -2,6 +2,13 @@
 
 Versions use `YYYY.MM.DD.NN` (date plus the number of the release that day).
 
+## 2026.12.13.01 — Updated libraries
+
+- `pyicloud` 2026.12.0 (hardened sign-in; an Apple outage no longer triggers a burst of re-logins), plus newer `fastapi`, `uvicorn`, `pyotp`
+  and `pillow-heif`.
+- Panel on phones: the settings tables no longer squeeze the values into a one-letter column.
+- Find My no longer runs a background refresh: the device list is requested when you open it, never asking the devices for their location.
+
 ## 2026.11.12.01 — English panel fixes, screenshots, issue templates
 
 - English panel: composed lines are now translated part by part. Before, a line such as "last run 14 min ago · next run in 31 min" could come out

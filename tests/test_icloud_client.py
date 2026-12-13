@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pyicloud.exceptions import PyiCloudAPIResponseException  # noqa: E402
 
+from services import icloud_client  # noqa: E402
 from services.entries import AuthRequired  # noqa: E402
 from services.icloud_client import ICloudDriveRemote  # noqa: E402
 from services.local_fs import LocalTree  # noqa: E402
@@ -429,3 +430,17 @@ def test_folder_deleted_on_nas_is_removed_in_icloud_end_to_end(tmp_path):
     assert res.status == "ok", res.errors
     assert res.counts == {"delete_remote": 2, "rmdir_remote": 1}
     assert [c.name for c in root.children] == ["queda.txt"]
+
+
+def test_login_opens_the_session_without_find_my_monitor(tmp_path, monkeypatch):
+    """Sin vigilante, pyicloud no vuelve a pedir la lista de dispositivos (con ubicación) por su cuenta."""
+    seen = {}
+
+    def fake_service(username, password, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("no network in tests")
+
+    monkeypatch.setattr(icloud_client, "PyiCloudService", fake_service)
+    icloud_client.ICloudAuth("user@example.com", "x", tmp_path, china=False).connect()
+    assert "refresh_interval" in seen and seen["refresh_interval"] is None
+

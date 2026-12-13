@@ -71,6 +71,9 @@ class ICloudAuth:
                     self.username, self.password,
                     cookie_directory=str(self.session_dir),
                     china_mainland=self.china,
+                    # Sin vigilante de Find My: la lista se pide al abrirla (sin ubicar) y leerla no vuelve a preguntar.
+                    # Con un vigilante parado, pyicloud 2026.12 la pide otra vez CON ubicación en cada lectura.
+                    refresh_interval=None,
                 )
                 serialize_session_saves(self.api)
             except PyiCloudFailedLoginException as exc:

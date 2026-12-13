@@ -23,11 +23,12 @@ import requests
 
 from pyicloud.exceptions import PyiCloud2FARequiredException, PyiCloudAPIResponseException, PyiCloudAuthRequiredException
 from pyicloud.common.cloudkit.client import CloudKitApiError
-from pyicloud.common.cloudkit.models import (CKErrorItem, CKRecord, CKTombstoneRecord, CKZoneChangesRequest,
-                                             CKZoneChangesZoneReq, CKZoneID, CKZoneIDReq)
-from pyicloud.services.photos_cloudkit import DirectionEnum, PhotoAlbumFolder, SmartPhotoAlbum
-from pyicloud.services.photos_cloudkit.service import PHOTO_DESIRED_KEYS
-from pyicloud.services.photos_cloudkit.mappers import record_field_value
+from pyicloud.common.cloudkit.models import (CKErrorItem, CKModifyOperation, CKRecord, CKTombstoneRecord, CKWriteRecord,
+                                            CKZoneChangesRequest, CKZoneChangesZoneReq, CKZoneID, CKZoneIDReq)
+from pyicloud.services.photos.constants import DirectionEnum
+from pyicloud.services.photos.exceptions import PhotosApiError
+from pyicloud.services.photos.mappers import record_field_value
+from pyicloud.services.photos.service import PHOTO_DESIRED_KEYS, PhotoAlbumFolder, SmartPhotoAlbum
 
 from core import names
 from services.entries import AuthRequired
@@ -110,7 +111,7 @@ def _is_network_error(exc: BaseException) -> bool:
 
 def _status(exc) -> int | None:
     for obj in (exc, getattr(exc, "response", None)):
-        for attr in ("code", "status_code"):
+        for attr in ("code", "status_code", "status"):
             v = getattr(obj, attr, None)
             if isinstance(v, str) and v.isdigit():
                 v = int(v)
@@ -191,10 +192,11 @@ class ICloudPhotosRemote:
             except Exception as exc:
                 code = _status(exc)
                 name = type(exc).__name__
-                if code in AUTH_CODES or name == "CloudKitAuthError":
+                # Fotos envuelve sus errores en tipos propios (Photos...); el cliente sin envolver lanza los CloudKit...
+                if code in AUTH_CODES or name in ("CloudKitAuthError", "PhotosAuthError"):
                     self.auth.mark_expired(f"HTTP {code}" if code else name)
                     raise AuthRequired(f"HTTP {code}" if code else name) from exc
-                throttle = code in THROTTLE_CODES or name == "CloudKitRateLimited"
+                throttle = code in THROTTLE_CODES or name in ("CloudKitRateLimited", "PhotosRateLimited")
                 transient = _is_network_error(exc)
                 if not (throttle or code in RETRY_CODES) and not transient:
                     raise
@@ -504,7 +506,7 @@ class ICloudPhotosRemote:
                         changed.add(ev.record_name)
                     elif ev.record_type in ("CPLContainerRelation", "CPLAlbum"):
                         self.albums_changed = True     # una foto entró/salió de un álbum, o álbum nuevo
-            except CloudKitApiError as exc:
+            except (CloudKitApiError, PhotosApiError) as exc:
                 if "validation failed" not in str(exc):
                     raise
                 # 6/11: Apple devolvió un registro de forma rara (sin tipo ni fecha de creación) y pyicloud rechaza
@@ -605,6 +607,33 @@ class ICloudPhotosRemote:
         if not result.cplAsset:
             raise IOError("Apple no devolvió el id de la foto subida")
         return result.cplAsset, bool(result.is_duplicate)
+
+    def set_hidden(self, asset_id: str, hidden: bool) -> None:
+        """Oculta (o muestra) UNA foto en iCloud. pyicloud no lo ofrece: es la misma escritura que usa para
+        marcar favoritas, con el campo isHidden."""
+        lib = self._library()
+        zone = CKZoneIDReq(**lib.zone_id)
+
+        def current() -> CKRecord:
+            resp = self._call(lambda: lib._client.lookup(record_names=[asset_id], zone_id=zone,
+                                                         desired_keys=PHOTO_DESIRED_KEYS))
+            for rec in resp.records:
+                if isinstance(rec, CKRecord) and rec.recordType == "CPLAsset" and rec.recordName == asset_id:
+                    return rec
+            raise IOError("Apple no devuelve esa foto")
+
+        op = CKModifyOperation(
+            operationType="update",
+            record=CKWriteRecord(recordName=asset_id, recordType="CPLAsset", recordChangeTag=current().recordChangeTag,
+                                 fields={"isHidden": {"type": "INT64", "value": int(hidden)}},
+                                 zoneID=CKZoneID(**lib.zone_id)),
+        )
+        resp = self._call(lambda: lib._client.modify(operations=[op], zone_id=zone, atomic=True))
+        errors = [r.serverErrorCode for r in resp.records if isinstance(r, CKErrorItem)]
+        if errors:
+            raise IOError(f"Apple rechaza el cambio: {', '.join(errors)}")
+        if bool(_field(current(), "isHidden")) != hidden:       # se relee: que Apple lo haya guardado de verdad
+            raise IOError("Apple acepta la petición pero la foto sigue como estaba")
 
     def delete(self, asset_id: str) -> None:
         """Marca la foto como borrada: va a Eliminados recientemente (30 días)."""

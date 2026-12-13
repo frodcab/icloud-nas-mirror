@@ -335,20 +335,22 @@ def test_corte_de_red_se_reintenta_mas_veces_que_un_frenazo():
 
 def test_lista_de_cambios_con_un_registro_raro_se_lee_sin_validar():
     """6/11: un registro sin tipo ni creación (deleted=False) hacía fallar toda la página en pyicloud."""
-    from pyicloud.common.cloudkit.client import CloudKitApiError
+    from pyicloud.common.cloudkit.models import CKZoneChangesZoneReq, CKZoneID
 
     class Lib:
         zone_id = {"zoneName": "PrimarySync", "ownerRecordName": "_o", "zoneType": "REGULAR_CUSTOM_ZONE"}
         _current_sync_token = "viejo"
 
         def iter_changes(self, since=None):
-            raise CloudKitApiError("Changes response validation failed", payload={})
-            yield
+            # Como PhotoLibrary: la validación y el TIPO del error los pone la librería de verdad, no el test
+            req = CKZoneChangesZoneReq(zoneID=CKZoneID(**self.zone_id), syncToken=since, reverse=False)
+            for _zone in self._client.iter_changes(zone_req=req):
+                yield from ()
 
     pages = [
         {"zones": [{"syncToken": "t1", "moreComing": True, "records": [
             {"recordName": "A1", "recordType": "CPLAsset", "deleted": False},
-            {"recordName": "PrimarySync/X35C", "deleted": False},                      # el raro
+            {"recordName": "PrimarySync/X35C", "deleted": False},                      # el raro (no valida)
             {"recordName": "B2", "deleted": True},
             {"recordName": "R1", "recordType": "CPLContainerRelation", "deleted": False}]}]},
         {"zones": [{"syncToken": "t2", "moreComing": False, "records": [
@@ -358,11 +360,69 @@ def test_lista_de_cambios_con_un_registro_raro_se_lee_sin_validar():
     lib = Lib()
     # El cliente REAL de pyicloud (PhotosCloudKitClient envuelve a CloudKitContainerClient); solo la capa HTTP es falsa.
     # Una versión anterior de este test simulaba la estructura y no cazó que raw_post vive un nivel más abajo.
-    from pyicloud.services.photos_cloudkit.client import PhotosCloudKitClient
+    from pyicloud.services.photos.client import PhotosCloudKitClient
     client = PhotosCloudKitClient(base_url="https://x", session=SimpleNamespace(), base_params={})
-    client._client._http.post = lambda path, payload, **kw: sent.append(payload) or pages[len(sent) - 1]
+    # La 1ª petición es la lectura validada (falla); las siguientes, la lectura sin validar
+    client._client._http.post = lambda path, payload, **kw: sent.append(payload) or pages[max(0, len(sent) - 2)]
     lib._client = client
     r = _remote(SimpleNamespace(photos=SimpleNamespace(libraries={"root": lib})))
     changed, deleted, token = r.changes("t0")
     assert changed == {"A1", "A3"} and deleted == {"B2"} and token == "t2" and r.albums_changed
-    assert sent[1]["zones"][0]["syncToken"] == "t1"            # sigue la paginación
+    assert sent[-1]["zones"][0]["syncToken"] == "t1"           # sigue la paginación
+
+
+def test_sesion_caducada_en_fotos_pide_verificar_de_nuevo():
+    """pyicloud 2026.12 envuelve los errores de Fotos en tipos propios (PhotosAuthError...)."""
+    from pyicloud.services.photos.exceptions import PhotosAuthError
+    r = _remote()
+    seen = []
+    r.auth.mark_expired = seen.append
+
+    def expired():
+        raise PhotosAuthError("Unauthorized")
+    with pytest.raises(AuthRequired):
+        r._call(expired)
+    assert seen
+
+
+@pytest.mark.parametrize("error", ["rate", "server"])
+def test_frenazo_o_fallo_de_apple_en_fotos_se_reintenta(error):
+    from pyicloud.services.photos.exceptions import PhotosApiError, PhotosRateLimited
+    r = _remote()
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise (PhotosRateLimited("slow down", retry_after=1) if error == "rate"
+                   else PhotosApiError("request failed", status=503))
+        return "ok"
+    assert r._call(flaky) == "ok" and len(calls) == 2
+
+
+@pytest.mark.parametrize("stored", [1, 0])
+def test_ocultar_escribe_solo_ese_campo_y_comprueba_que_se_guardo(stored):
+    """Con el cliente REAL de pyicloud; solo la capa HTTP es falsa."""
+    from pyicloud.services.photos.client import PhotosCloudKitClient
+    sent = []
+    state = {"hidden": 0}
+
+    def post(path, payload, **kw):
+        sent.append((path, payload))
+        if "modify" in path:
+            state["hidden"] = stored      # stored=0: Apple dice que sí pero no lo guarda
+        return {"records": [{"recordName": "A1", "recordType": "CPLAsset", "recordChangeTag": "t1",
+                             "fields": {"isHidden": {"value": state["hidden"], "type": "INT64"}}}]}
+
+    client = PhotosCloudKitClient(base_url="https://x", session=SimpleNamespace(), base_params={})
+    client._client._http.post = post
+    lib = SimpleNamespace(zone_id={"zoneName": "PrimarySync", "ownerRecordName": "_o"}, _client=client)
+    r = _remote(SimpleNamespace(photos=SimpleNamespace(libraries={"root": lib})))
+    if stored:
+        r.set_hidden("A1", True)
+    else:
+        with pytest.raises(IOError, match="sigue como estaba"):
+            r.set_hidden("A1", True)
+    op = next(p for path, p in sent if "modify" in path)["operations"]
+    assert len(op) == 1 and op[0]["record"]["recordName"] == "A1"
+    assert list(op[0]["record"]["fields"]) == ["isHidden"] and op[0]["record"]["fields"]["isHidden"]["value"] == 1

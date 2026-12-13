@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 F. Javier R. Cabero
-"""Uso del almacenamiento y dispositivos (hacer sonar) con objetos con la forma de los de pyicloud 2.7.0."""
+"""Uso del almacenamiento y dispositivos (hacer sonar) con objetos con la forma de los de pyicloud."""
 
 import sys
-import threading
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from pyicloud.services.find_my.find_my import FindMyiPhoneServiceManager  # noqa: E402
 from services.account_info import SOUND_SUBJECT, AccountInfo, AccountInfoError, DevicesConfig  # noqa: E402
 from services.entries import AuthRequired  # noqa: E402
 
@@ -68,7 +68,6 @@ class Device:
 class Manager:
     def __init__(self, devices):
         self._devices = {d._c["id"]: d for d in devices}
-        self.stop_event = threading.Event()
         self.refreshes = []
 
     @property
@@ -112,14 +111,13 @@ def test_storage_summary_sorted_and_cached():
     assert auth.api.account.fetches == 2          # refresh vacía la caché interna de pyicloud
 
 
-def test_devices_listing_without_locating_and_monitor_stopped():
+def test_devices_listing_without_locating():
     auth = Auth()
     info = AccountInfo(auth)
     devs = info.devices()["devices"]
     assert [d["name"] for d in devs] == ["iPhone de Javi", "MacBook"]   # conectados primero
     assert devs[0]["battery"] == 80 and devs[0]["status"] == "online"
     assert devs[1]["battery"] is None and devs[1]["status"] == "offline" and not devs[1]["sound_available"]
-    assert auth.api.devices.stop_event.is_set()
     info.devices(refresh=True)
     assert auth.api.devices.refreshes == [False]   # nunca pide la ubicación
 
@@ -208,3 +206,33 @@ def test_broken_devices_json_is_reported_not_overwritten(tmp_path):
     with pytest.raises(AccountInfoError, match="JSON"):
         info.devices()
     assert path.read_text() == "{ esto no es json"
+
+
+class FindMySession:
+    """Sesión mínima para el gestor REAL de Find My de pyicloud: apunta lo que se le pide a Apple."""
+
+    def __init__(self):
+        self.bodies = []
+
+    def post(self, url, params=None, json=None, data=None, **kwargs):
+        self.bodies.append(json)
+        payload = {"userInfo": {}, "serverContext": {}, "content": [
+            {"id": "d1", "name": "iPhone", "deviceDisplayName": "iPhone", "deviceStatus": "200", "batteryLevel": 0.5,
+             "features": {"SND": True}}]}
+        return type("Response", (), {"json": lambda self: payload, "status_code": 200, "ok": True})()
+
+
+def test_real_find_my_manager_never_asks_for_location():
+    """Con la librería de verdad (no con un doble): listar y volver a leer no pide la ubicación ni repite de más."""
+    session = FindMySession()
+    manager = FindMyiPhoneServiceManager(service_root="https://example.invalid", token_endpoint="https://example.invalid",
+                                         session=session, params={}, refresh_interval=None)
+    auth = Auth()
+    auth.api.devices = manager
+    info = AccountInfo(auth)
+    assert [d["name"] for d in info.devices()["devices"]] == ["iPhone"]
+    assert bool(manager) and len(manager) == 1 and len(session.bodies) == 1     # leer no vuelve a preguntar a Apple
+    info.devices(refresh=True)
+    assert len(session.bodies) == 2
+    assert [b["clientContext"].get("shouldLocate", False) for b in session.bodies] == [False, False]
+
